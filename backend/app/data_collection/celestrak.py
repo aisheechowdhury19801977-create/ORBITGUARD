@@ -1,13 +1,54 @@
+
 import requests
 import time
 import logging
+import json
+import os
+from pathlib import Path
 
 CELESTRAK_URL = "https://celestrak.org/NORAD/elements/gp.php"
 
 logger = logging.getLogger(__name__)
 
-# Temporary in-memory cache
-_satellite_cache = {}
+CACHE_DIR = Path(__file__).resolve().parent / "cache"
+CACHE_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def get_cache_path(group, format):
+    return CACHE_DIR / f"{group}_{format}.json"
+
+
+def save_cache(data, group, format):
+    path = get_cache_path(group, format)
+    try:
+        with open(path, "w", encoding="utf-8") as file:
+            json.dump({
+                "saved_at": time.time(),
+                "data": data
+            }, file)
+    except OSError as error:
+        logger.warning("Could not save satellite cache: %s", error)
+
+
+def load_cache(group, format):
+    path = get_cache_path(group, format)
+
+    if not path.exists():
+        return None
+
+    try:
+        with open(path, "r", encoding="utf-8") as file:
+            cached = json.load(file)
+
+        return {
+            "data": cached["data"],
+            "data_source": "persistent_cache",
+            "cache_saved_at": cached["saved_at"],
+            "is_cached": True
+        }
+    except (OSError, ValueError, KeyError) as error:
+        logger.warning("Could not read satellite cache: %s", error)
+        return None
 
 
 def get_satellite_data(group="stations", format="json"):
@@ -16,19 +57,14 @@ def get_satellite_data(group="stations", format="json"):
         "FORMAT": format
     }
 
-    cache_key = f"{group}_{format}"
-
     for attempt in range(3):
         try:
             response = requests.get(
                 CELESTRAK_URL,
                 params=params,
-                headers={
-                    "User-Agent": "ORBITGUARD/1.0"
-                },
+                headers={"User-Agent": "ORBITGUARD/1.0"},
                 timeout=(10, 30)
             )
-
             response.raise_for_status()
 
             data = (
@@ -37,12 +73,15 @@ def get_satellite_data(group="stations", format="json"):
                 else response.text
             )
 
-            # Cache only successfully retrieved data
-            _satellite_cache[cache_key] = data
+            save_cache(data, group, format)
 
-            return data
+            return {
+                "data": data,
+                "data_source": "celestrak_live",
+                "is_cached": False
+            }
 
-        except requests.RequestException as error:
+        except (requests.RequestException, ValueError) as error:
             logger.warning(
                 "CelesTrak attempt %s failed: %s",
                 attempt + 1,
@@ -52,13 +91,13 @@ def get_satellite_data(group="stations", format="json"):
             if attempt < 2:
                 time.sleep(2 ** attempt)
 
-    # Use previously retrieved data if available
-    if cache_key in _satellite_cache:
-        logger.warning("Returning cached satellite data.")
-        return _satellite_cache[cache_key]
+    cached_data = load_cache(group, format)
+
+    if cached_data:
+        return cached_data
 
     return {
         "error": "CelesTrak is currently unavailable.",
-        "details": "Satellite data could not be retrieved after 3 attempts.",
+        "details": "Live retrieval failed and no persistent cache exists.",
         "data_available": False
     }
