@@ -63,7 +63,7 @@ export default function Home() {
     try {
       setError(null);
       const response = await fetch(
-        `${API_URL.replace(/\\/$/, "")}/satellites?group=stations`,
+        `${API_URL.endsWith("/") ? API_URL.slice(0, -1) : API_URL}/satellites?group=stations`,
         { cache: "no-store" }
       );
       if (!response.ok) {
