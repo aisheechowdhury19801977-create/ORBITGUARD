@@ -1,0 +1,8 @@
+fastapi
+uvicorn[standard]
+sgp4
+numpy
+pandas
+requests
+python-dotenv
+supabase
